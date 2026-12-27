@@ -407,6 +407,59 @@
     window.__tet = { hidden: TT.hidden, ascus };
   }
 
+
+  // ---------- LOD ----------
+  let LD = null;
+  function newLod() {
+    const r = Cx.rng((Math.random() * 2 ** 31) | 0), th = [0.02, 0.08, 0.18, 0.5, 0.5, 0.31];
+    const idx = shuffled(th, (Math.random() * 1e6) | 0);
+    LD = idx.map((j, i) => ({ n: 'D' + (i + 1) + 'S' + (100 + Math.floor(r() * 800)), th: th[j], k: 0, m: 0, dec: null }));
+  }
+  const lodAt = (m, t) => { const n = m.m, k = m.k; if (!n) return 0; if (t <= 0) return k ? -99 : n * Math.log10(2); if (t >= .5) return 0; return (k * Math.log10(t) + (n - k) * Math.log10(1 - t) + n * Math.log10(2)); };
+  const lodMax = m => { let b = { t: .5, l: 0 }; for (let t = 0; t <= .5; t += .005) { const l = lodAt(m, t); if (l > b.l) b = { t, l }; } return b; };
+  function lodView() {
+    if (!LD) newLod();
+    main.innerHTML = `<div class="card"><h2>LOD scores: is the marker linked to the disease gene?</h2>
+      <p>In humans you can't set up crosses; you read the families you have. Here each <b>meiosis</b> in a large family (phase known) is either recombinant or not between the disease gene and a DNA marker. LOD(θ) = log₁₀ [ θ<sup>k</sup>(1−θ)<sup>n−k</sup> ÷ ½<sup>n</sup> ], the odds in favour of linkage at recombination fraction θ against none. Convention: <b>LOD ≥ 3 declares linkage, ≤ −2 excludes it</b>. Each meiosis costs money. Declare every marker with as few as you can.</p>
+      <p class="small">Meioses sampled: <b id="tot"></b></p><div id="mk"></div><canvas id="lc" style="width:100%;height:320px"></canvas><div id="fin"></div><button class="b ghost" id="nl">New family set</button></div>`;
+    const mk = $('#mk');
+    const upd = () => {
+      $('#tot').textContent = LD.reduce((a, m) => a + m.m, 0);
+      LD.forEach((m, i) => { const mx = lodMax(m); $('#i' + i).innerHTML = `${m.m} meioses, ${m.k} recombinant · max LOD <b>${mx.l.toFixed(2)}</b> at θ=${mx.t.toFixed(2)} · at θ=0.5: 0 · ${m.m ? (lodAt(m, 0.5) , '') : ''}`; });
+      draw();
+    };
+    LD.forEach((m, i) => {
+      const row = el('div', { class: 'q' }, `<b>${m.n}</b> <button class="b ghost" data-k="5">+5</button><button class="b ghost" data-k="20">+20</button> <span class="small" id="i${i}"></span> <span style="display:block;margin-top:6px"><button class="b ghost" data-d="L">linked</button> <button class="b ghost" data-d="U">unlinked</button> <span id="v${i}"></span></span>`);
+      mk.appendChild(row);
+      row.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { const r = Cx.rng((Math.random() * 2 ** 31) | 0); for (let q = 0; q < +b.dataset.k; q++) { m.m++; if (r() < m.th) m.k++; } sfx('pop'); upd(); });
+      row.querySelectorAll('[data-d]').forEach(b => b.onclick = () => {
+        const mx = lodMax(m), lo = lodAt(m, 0.5);
+        const minLod = Math.min(...[...Array(100)].map((_, j) => lodAt(m, 0.005 + j * 0.0045)));
+        const linkedTruth = m.th < .5;
+        let msg, ok = false;
+        if (b.dataset.d === 'L') { if (mx.l < 3) msg = `LOD only ${mx.l.toFixed(2)}: not enough evidence yet`; else if (!linkedTruth) msg = 'a false positive! (LOD 3 happens by chance about 1 time in 1000... or 1 in 20 in practice)'; else { ok = true; msg = `✓ linked (true θ ${m.th}), estimated ${mx.t.toFixed(2)}`; } }
+        else { const ex = lodAt(m, 0.05) <= -2 || lodAt(m, 0.1) <= -2; if (!m.m) msg = 'no data'; else if (linkedTruth && m.th < .2) msg = 'it was linked! You declared too soon.'; else if (lodAt(m, 0.05) > -2 && lodAt(m, 0.1) > -2) msg = `not excluded yet: LOD at θ=0.05 is ${lodAt(m, 0.05).toFixed(1)}, θ=0.1 is ${lodAt(m, 0.1).toFixed(1)}`; else { ok = true; msg = `✓ excluded for θ ≤ 0.1 (true θ ${m.th})`; } }
+        m.dec = ok; $('#v' + i, row).innerHTML = `<b style="color:${ok ? '#1c7a4a' : '#a0261e'}">${msg}</b>`; sfx(ok ? 'win' : 'no');
+        const done = LD.filter(x => x.dec).length;
+        $('#fin').innerHTML = done === LD.length ? `<div class="msg ok"><b>All markers resolved</b> with ${LD.reduce((a, x) => a + x.m, 0)} meioses. Linked markers: ${LD.filter(x => x.th < .5).map(x => x.n + ' (θ ' + x.th + ')').join(', ')}.</div>` : '';
+      });
+    });
+    function draw() {
+      const cv = $('#lc'), k = window.devicePixelRatio || 1; cv.width = cv.clientWidth * k; cv.height = 320 * k; const ctx = cv.getContext('2d'); ctx.scale(k, k);
+      const w = cv.clientWidth, h = 320, pl = 40, pb = 28, pt = 10, pr = 10, ymax = 6, ymin = -4;
+      const X = t => pl + t / .5 * (w - pl - pr), Y = l => h - pb - (Math.max(ymin, Math.min(ymax, l)) - ymin) / (ymax - ymin) * (h - pb - pt);
+      ctx.font = '11px system-ui'; ctx.fillStyle = '#6c7a78'; ctx.strokeStyle = '#e1d9c4';
+      for (let l = ymin; l <= ymax; l += 2) { ctx.beginPath(); ctx.moveTo(pl, Y(l)); ctx.lineTo(w - pr, Y(l)); ctx.stroke(); ctx.textAlign = 'right'; ctx.fillText(l, pl - 4, Y(l) + 4); }
+      ctx.textAlign = 'center'; for (let t = 0; t <= .5; t += .1) ctx.fillText(t.toFixed(1), X(t), h - pb + 14); ctx.fillText('recombination fraction θ', w / 2, h - 4);
+      ctx.setLineDash([5, 4]); ctx.strokeStyle = '#1c7a4a'; ctx.beginPath(); ctx.moveTo(pl, Y(3)); ctx.lineTo(w - pr, Y(3)); ctx.stroke(); ctx.strokeStyle = '#a0261e'; ctx.beginPath(); ctx.moveTo(pl, Y(-2)); ctx.lineTo(w - pr, Y(-2)); ctx.stroke(); ctx.setLineDash([]);
+      const cols = ['#2a6f6a', '#c9602b', '#2b4c8a', '#6a2f8a', '#a08a1e', '#555'];
+      LD.forEach((m, i) => { if (!m.m) return; ctx.strokeStyle = cols[i]; ctx.lineWidth = 2; ctx.beginPath(); for (let t = 0.003; t <= .5; t += .004) { const l = lodAt(m, t); t < .004 ? ctx.moveTo(X(t), Y(l)) : ctx.lineTo(X(t), Y(l)); } ctx.stroke(); ctx.fillStyle = cols[i]; ctx.textAlign = 'left'; ctx.fillText(m.n, w - pr - 90, pt + 14 + i * 13); });
+    }
+    $('#nl').onclick = () => { newLod(); lodView(); };
+    upd();
+    window.__lod = () => LD;
+  }
+
   // ---------- LEARN ----------
   function learnView() {
     main.innerHTML = `<div class="card"><h2>How a fly tells you where its genes are</h2>
@@ -420,7 +473,7 @@
   }
 
   // ---------- tabs ----------
-  const views = { cases: casesView, lab: benchView, curve: curveView, tetrad: tetradView, desk: deskView, learn: learnView };
+  const views = { cases: casesView, lab: benchView, curve: curveView, tetrad: tetradView, lod: lodView, desk: deskView, learn: learnView };
   function go(t) { tab = t; document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t)); views[t](); }
   document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => go(b.dataset.t));
   window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (views[t]) go(t); });
