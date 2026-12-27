@@ -359,6 +359,54 @@
     const need = new Set(); function done(i) { need.add(i); if (need.size === 4) { prog['D' + deskI] = 1; store.set('prog', prog); } }
   }
 
+
+  // ---------- TETRADS ----------
+  const TT = { d: 20, nu: 1, asci: [], hidden: null, seed: 0 };
+  function ascus(rnd, d, nu) {
+    const t = Cx.tetrad(rnd, d + 0.001, nu);
+    const al = t.T.map(c => Cx.hAt(c, d) === 0 ? 'M' : 'p');
+    const sh = a => rnd() < 0.5 ? a : [a[1], a[0]];
+    const top = sh([al[0], al[1]]), bot = sh([al[2], al[3]]);
+    const half = rnd() < 0.5;
+    const order = (half ? top.concat(bot) : bot.concat(top));
+    const sp = []; order.forEach(a => { sp.push(a, a); });
+    const mi = al[0] === al[1];
+    return { sp, mi };
+  }
+  function ascusSVG(a) { return `<svg width="104" height="14" viewBox="0 0 104 14">${a.sp.map((x, i) => `<ellipse cx="${7 + i * 12.8}" cy="7" rx="5.6" ry="5.6" fill="${x === 'M' ? '#1b1b1b' : '#e8d9a8'}" stroke="#555" stroke-width=".8"/>`).join('')}</svg>`; }
+  function tetradView() {
+    main.innerHTML = '';
+    if (!TT.hidden) { const r = Cx.rng(Date.now() & 0xffff); TT.hidden = ['A', 'B', 'C'].map((n, i) => ({ n, d: Math.round(6 + r() * 16), nu: 1 })); }
+    const w = el('div', { class: 'grid' }); main.appendChild(w);
+    const side = el('div', { class: 'card' }); w.appendChild(side);
+    side.innerHTML = `<h3>Linear asci</h3><p class="small">In <i>Neurospora</i> the four meiotic products divide once more and stay lined up in the ascus in the order they were made. Spores: black = mutant, tan = normal.</p>
+      <p class="small"><b>First-division pattern</b> (4 + 4): no crossover between the gene and the centromere. <b>Second-division</b> (2+2+2+2 or 2+4+2): a crossover separated the alleles only at the second division.</p>
+      <p><b>Gene–centromere distance = ½ × (% second-division asci)</b>, because each such ascus has only half of its chromatids recombinant.</p>
+      <h3>Lab</h3><label>distance from centromere <b id="td">${TT.d}</b> cM</label><input type="range" min="2" max="90" value="${TT.d}" id="tr" style="width:100%"><label>interference ν <b id="tn">${TT.nu}</b></label><input type="range" min="1" max="4" value="${TT.nu}" id="tnr" style="width:100%">
+      <div class="row"><button class="b" data-n="20">Dissect 20</button><button class="b" data-n="200">Dissect 200</button><button class="b ghost" data-n="0">Clear</button></div>`;
+    const right = el('div'); w.appendChild(right);
+    right.innerHTML = `<div class="card"><h2>Dissection table</h2><div id="tout"></div></div><div class="card"><h2>Unknown genes</h2><p class="small">Three mutants with hidden distances from the centromere. Dissect asci from each, estimate the distance, and check (a generous window: halving the second-division % slightly underestimates the real distance, because double crossovers hide).</p><div id="unk"></div></div>`;
+    const ref = () => {
+      const n = TT.asci.length, m2 = TT.asci.filter(a => !a.mi).length;
+      $('#tout', right).innerHTML = n ? `<p>${n} asci: first-division ${n - m2}, second-division <b>${m2}</b> (${(m2 / n * 100).toFixed(1)}%). Estimated distance <b>${(m2 / n * 50).toFixed(1)} cM</b>; true distance ${TT.d} cM. <span class="small">(Second-division asci top out near 67%, so this method can never read more than about 33 cM, and it already runs a little low before that.)</span></p><div style="display:flex;flex-wrap:wrap;gap:4px 14px">${TT.asci.slice(-60).map(a => ascusSVG(a)).join('')}</div>` : '<p class="small">No asci yet.</p>';
+    };
+    side.querySelectorAll('button').forEach(b => b.onclick = () => { const n = +b.dataset.n; if (!n) TT.asci = []; else { const rnd = Cx.rng((Math.random() * 2 ** 31) | 0); for (let i = 0; i < n; i++) TT.asci.push(ascus(rnd, TT.d, TT.nu)); sfx('pop'); } ref(); });
+    $('#tr', side).oninput = e => { TT.d = +e.target.value; $('#td', side).textContent = TT.d; TT.asci = []; ref(); };
+    $('#tnr', side).oninput = e => { TT.nu = +e.target.value; $('#tn', side).textContent = TT.nu; TT.asci = []; ref(); };
+    ref();
+    const unk = $('#unk', right);
+    TT.hidden.forEach(g => {
+      g.cnt = g.cnt || { n: 0, m2: 0 };
+      const row = el('div', { class: 'q' }, `<b>${g.n}</b> &nbsp; <button class="b ghost" data-k="25">dissect 25</button> <button class="b ghost" data-k="100">100</button> <span class="small" id="s${g.n}"></span> &nbsp; estimate <input type="number" step="1" style="width:70px" id="e${g.n}"> cM <button class="b ghost" id="k${g.n}">check</button> <span id="v${g.n}"></span>`);
+      unk.appendChild(row);
+      const upd = () => { $('#s' + g.n, row).textContent = g.cnt.n ? `${g.cnt.n} asci, ${g.cnt.m2} second-division` : ''; };
+      row.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { const rnd = Cx.rng((Math.random() * 2 ** 31) | 0); for (let i = 0; i < +b.dataset.k; i++) { const a = ascus(rnd, g.d, g.nu); g.cnt.n++; if (!a.mi) g.cnt.m2++; } upd(); sfx('pop'); });
+      $('#k' + g.n, row).onclick = () => { const v = parseFloat($('#e' + g.n, row).value); const ok = Math.abs(v - g.d) <= 4 + 0.2 * g.d; $('#v' + g.n, row).innerHTML = ok ? `<b style="color:#1c7a4a">✓ ${g.d} cM</b>` : `<b style="color:#a0261e">${isFinite(v) ? (v > g.d ? 'too far' : 'too near') : 'enter a number'}</b>`; sfx(ok ? 'win' : 'no'); };
+      upd();
+    });
+    window.__tet = { hidden: TT.hidden, ascus };
+  }
+
   // ---------- LEARN ----------
   function learnView() {
     main.innerHTML = `<div class="card"><h2>How a fly tells you where its genes are</h2>
@@ -372,7 +420,7 @@
   }
 
   // ---------- tabs ----------
-  const views = { cases: casesView, lab: benchView, curve: curveView, desk: deskView, learn: learnView };
+  const views = { cases: casesView, lab: benchView, curve: curveView, tetrad: tetradView, desk: deskView, learn: learnView };
   function go(t) { tab = t; document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t)); views[t](); }
   document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => go(b.dataset.t));
   window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (views[t]) go(t); });
